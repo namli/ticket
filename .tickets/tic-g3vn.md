@@ -1,6 +1,6 @@
 ---
 id: tic-g3vn
-status: in_progress
+status: closed
 deps: []
 links: [tic-lkwx, tic-xj6g]
 created: 2026-11-27T13:48:54Z
@@ -21,3 +21,9 @@ Rewrite the END block of the awk program in cmd_ready. Ancestors of ready ticket
 
 The scenarios of Task 1 and Task 2 of the plan pass. make test passes. The existing ready scenarios pass without changes. cmd_help, README.md, CHANGELOG.md and skills/managing-tk-tickets/SKILL.md describe the tree.
 
+
+## Notes
+
+**2026-11-27T14:16:17Z**
+
+Closed: done - cmd_ready prints a parent/child tree with context lines for parents that are not ready; 25 scenarios in features/ticket_listing.feature, make test 532/532; help, README, CHANGELOG and the managing-tk-tickets skill updated
