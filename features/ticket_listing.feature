@@ -217,6 +217,26 @@ Feature: Ticket Listing
     When I run "ticket ready"
     Then the output line 1 should be "rdy-0001 [P2][open][task] - Epic <- [rdy-0003]"
 
+  Scenario: Ready shows an in-progress blocked parent as context
+    Given a ticket exists with ID "rdy-0001" and title "Epic"
+    And ticket "rdy-0001" has status "in_progress"
+    And a ticket exists with ID "rdy-0002" and title "Child" with parent "rdy-0001"
+    And a ticket exists with ID "rdy-0003" and title "Blocker"
+    And ticket "rdy-0001" depends on "rdy-0003"
+    When I run "ticket ready"
+    Then the output line 1 should be "rdy-0001 [P2][in_progress][task] - Epic <- [rdy-0003]"
+    And the output line 2 should be "  rdy-0002 [P2][open][task] - Child"
+    And the output line count should be 3
+
+  Scenario: Ready lists a dangling blocker on a context line
+    Given a ticket exists with ID "rdy-0001" and title "Epic"
+    And a ticket exists with ID "rdy-0002" and title "Child" with parent "rdy-0001"
+    And ticket "rdy-0001" depends on "rdy-9999"
+    When I run "ticket ready"
+    Then the output line 1 should be "rdy-0001 [P2][open][task] - Epic <- [rdy-9999]"
+    And the output line 2 should be "  rdy-0002 [P2][open][task] - Child"
+    And the output line count should be 2
+
   Scenario: Ready hides a blocked parent without ready children
     Given a ticket exists with ID "rdy-0001" and title "Epic"
     And a ticket exists with ID "rdy-0002" and title "Child" with parent "rdy-0001"

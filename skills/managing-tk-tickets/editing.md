@@ -12,7 +12,7 @@ Read `SKILL.md` first. Fields change through `tk set`, the body is edited in `.t
    - Blockers: ask again for each dep "can this be finished before that one is merged?". No longer true -> `tk undep`. Run the SKILL.md search for the NEW files and classes; add deps / links.
    - Blocking: each dependent still needs THIS outcome? If not -> `tk undep <dependent> <id>`; if it now needs more -> note there.
 4. RECORD a body or scope change: `tk add-note <id> "Edited: <what changed and why>"` (`tk set` writes its own). Never delete or rewrite old notes.
-5. REPORT: `tk lint --conventions`; tell the user whether the ticket and its dependents are in `tk ready` or `tk blocked`.
+5. REPORT: `tk lint --conventions`; tell the user whether the ticket and its dependents are ready or blocked (in `tk ready`, a `<- [...]` line is blocked).
 
 **Splitting:** the original becomes the parent (`tk set <id> type epic` if it keeps no work of its own), parts are created with `--parent <id>`, then MOVE each incoming dep from the parent to the part that really blocks: `tk undep <x> <parent>` + `tk dep <x> <part>`.
 

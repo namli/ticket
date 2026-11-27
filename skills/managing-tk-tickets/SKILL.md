@@ -32,7 +32,7 @@ Flags: `tk help`, `tk <plugin> --help`.
 | Title, priority, type, assignee, tags, parent | `tk set <id> <field> <value>` |
 | Check graph and notes | `tk lint --conventions` |
 
-`tk ready` prints a tree: an indented line is a child of the nearest line above it with a smaller indent. A line with `<- [...]` or `[closed]` is context for its children - never pick it as work.
+`tk ready` prints a tree: an indented line is a child of the nearest line above it with a smaller indent. A line with `<- [...]` or `[closed]` is context for its children - never pick it as work. With `-a` or `-T`, a parent line can fail the filter: check its assignee and tags before picking it.
 
 ## Creating
 
@@ -48,7 +48,7 @@ Parents: an `epic` can parent any type, including another `epic`; a non-epic is 
 1. SEARCH open tickets for the files, classes and tags the new one touches; `tk show` every hit.
 2. CLASSIFY each hit: "can the new ticket be started AND finished before that one is merged?" No -> `tk dep`. Yes but same files or root cause -> `tk link`. Part of it -> `--parent`. Same problem -> no new ticket, `tk add-note` on the existing one. "Better first" is priority, not a dep; depend on the narrowest real blocker, never on an epic.
 3. BOTH DIRECTIONS: the new ticket may block existing ones -> `tk dep <existing> <new>`.
-4. REPORT each relation with its reason, and whether the ticket is in `tk ready` or `tk blocked`.
+4. REPORT each relation with its reason, and whether the ticket is ready or blocked (in `tk ready`, a `<- [...]` line is blocked).
 
 ## Closing
 
