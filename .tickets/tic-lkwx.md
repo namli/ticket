@@ -2,7 +2,7 @@
 id: tic-lkwx
 status: open
 deps: []
-links: [tic-g3vn]
+links: [tic-g3vn, tic-kh8t]
 created: 2026-11-27T13:48:54Z
 type: feature
 priority: 3
