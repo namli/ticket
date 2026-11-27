@@ -263,7 +263,7 @@ Note: Reopened: reconnect loop under packet loss
 Re-blocked: nw-7a21
 ```
 
-`Re-blocked:` lists the dependents whose only open blocker is now the reopened ticket, i.e. the ones that leave `tk ready`; dependents that were already blocked by something else are not listed. With none it prints `Nothing was re-blocked`. A ticket that is not closed is left alone: `<id> is not closed (status: <status>) - nothing to reopen`, exit 0, no note - so an `in_progress` ticket is never demoted to `open`. A plain reopen (without `--in-progress`) is never refused.
+`Re-blocked:` lists the dependents whose only open blocker is now the reopened ticket, i.e. the ones that stop being ready (one with a ready child stays in `tk ready` as a context line with `<- [...]`); dependents that were already blocked by something else are not listed. With none it prints `Nothing was re-blocked`. A ticket that is not closed is left alone: `<id> is not closed (status: <status>) - nothing to reopen`, exit 0, no note - so an `in_progress` ticket is never demoted to `open`. A plain reopen (without `--in-progress`) is never refused.
 
 Exit codes: 0 reopened or nothing to reopen, 1 refused / ticket not found or ambiguous ID or an `id:` field that does not match the file name / `ticket-impact` missing, 2 usage error (including a missing or empty `-m`) (including an empty ID) or no tickets directory.
 

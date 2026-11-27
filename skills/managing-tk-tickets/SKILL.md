@@ -32,7 +32,7 @@ Flags: `tk help`, `tk <plugin> --help`.
 | Title, priority, type, assignee, tags, parent | `tk set <id> <field> <value>` |
 | Check graph and notes | `tk lint --conventions` |
 
-`tk ready` prints a tree: an indented line is a child of the nearest line above it with a smaller indent. A line with `<- [...]` or `[closed]` is context for its children - never pick it as work. With `-a` or `-T`, a parent line can fail the filter: check its assignee and tags before picking it.
+`tk ready` prints a tree in work order: read it top to bottom. An indented line is a child of the nearest line above it with a smaller indent. An `epic` line is a heading: pick from its children. A line with `<- [...]` or `[closed]` is context for its children - never pick it as work; `[closed]` above an open child is a graph defect, report it. With `-a` or `-T`, a parent line can fail the filter: check its assignee and tags before picking it.
 
 ## Creating
 
