@@ -188,6 +188,12 @@ Feature: Ticket Listing
     Then the output line 2 should be "rdy-0002 [P2][open][task] - Second"
     And the output line count should be 2
 
+  Scenario: Ready prints a ticket with a missing parent on the top level
+    Given a ticket exists with ID "rdy-0002" and title "Orphan" with parent "rdy-9999"
+    When I run "ticket ready"
+    Then the output line 1 should be "rdy-0002 [P2][open][task] - Orphan"
+    And the output line count should be 1
+
   Scenario: Blocked shows tickets with unclosed deps
     Given a ticket exists with ID "block-001" and title "Blocked ticket"
     And a ticket exists with ID "block-002" and title "Blocker ticket"

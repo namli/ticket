@@ -714,7 +714,7 @@ cmd_ready() {
                 n = split(deps, arr, ",")
                 for (i = 1; i <= n; i++) {
                     dep = arr[i]
-                    if (dep != "" && statuses[dep] != "closed") {
+                    if (dep != "" && (!(dep in statuses) || statuses[dep] != "closed")) {
                         ready = 0
                         break
                     }
@@ -728,7 +728,7 @@ cmd_ready() {
 
         # A shown ticket prints under its parent when the parent prints too
         for (id in shown) {
-            up[id] = (parents[id] != "" && shown[parents[id]]) ? parents[id] : ""
+            up[id] = (parents[id] != "" && (parents[id] in shown)) ? parents[id] : ""
         }
 
         # Print each top-level ticket with its subtree
