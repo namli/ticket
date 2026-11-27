@@ -194,6 +194,111 @@ Feature: Ticket Listing
     Then the output line 1 should be "rdy-0002 [P2][open][task] - Orphan"
     And the output line count should be 1
 
+  Scenario: Ready shows a blocked parent as context with its blockers
+    Given a ticket exists with ID "rdy-0001" and title "Epic"
+    And a ticket exists with ID "rdy-0002" and title "Child" with parent "rdy-0001"
+    And a ticket exists with ID "rdy-0003" and title "Blocker A"
+    And a ticket exists with ID "rdy-0004" and title "Blocker B"
+    And ticket "rdy-0001" depends on "rdy-0003"
+    And ticket "rdy-0001" depends on "rdy-0004"
+    When I run "ticket ready"
+    Then the output line 1 should be "rdy-0001 [P2][open][task] - Epic <- [rdy-0003, rdy-0004]"
+    And the output line 2 should be "  rdy-0002 [P2][open][task] - Child"
+    And the output line count should be 4
+
+  Scenario: Ready lists only open blockers on a context line
+    Given a ticket exists with ID "rdy-0001" and title "Epic"
+    And a ticket exists with ID "rdy-0002" and title "Child" with parent "rdy-0001"
+    And a ticket exists with ID "rdy-0003" and title "Open blocker"
+    And a ticket exists with ID "rdy-0004" and title "Closed blocker"
+    And ticket "rdy-0004" has status "closed"
+    And ticket "rdy-0001" depends on "rdy-0003"
+    And ticket "rdy-0001" depends on "rdy-0004"
+    When I run "ticket ready"
+    Then the output line 1 should be "rdy-0001 [P2][open][task] - Epic <- [rdy-0003]"
+
+  Scenario: Ready hides a blocked parent without ready children
+    Given a ticket exists with ID "rdy-0001" and title "Epic"
+    And a ticket exists with ID "rdy-0002" and title "Child" with parent "rdy-0001"
+    And a ticket exists with ID "rdy-0003" and title "Blocker"
+    And ticket "rdy-0001" depends on "rdy-0003"
+    And ticket "rdy-0002" depends on "rdy-0003"
+    When I run "ticket ready"
+    Then the output line 1 should contain "rdy-0003"
+    And the output line count should be 1
+
+  Scenario: Ready sorts a context line by its own priority
+    Given a ticket exists with ID "rdy-0001" and title "Single" with priority 1
+    And a ticket exists with ID "rdy-0002" and title "Blocked epic" with priority 0
+    And a ticket exists with ID "rdy-0003" and title "Child" with parent "rdy-0002"
+    And a ticket exists with ID "rdy-0004" and title "Blocker" with priority 3
+    And ticket "rdy-0002" depends on "rdy-0004"
+    When I run "ticket ready"
+    Then the output line 1 should contain "rdy-0002"
+    And the output line 2 should contain "rdy-0003"
+    And the output line 3 should contain "rdy-0001"
+    And the output line 4 should contain "rdy-0004"
+
+  Scenario: Ready shows a closed parent as context
+    Given a ticket exists with ID "rdy-0001" and title "Epic"
+    And ticket "rdy-0001" has status "closed"
+    And a ticket exists with ID "rdy-0002" and title "Child" with parent "rdy-0001"
+    When I run "ticket ready"
+    Then the output line 1 should be "rdy-0001 [P2][closed][task] - Epic"
+    And the output line 2 should be "  rdy-0002 [P2][open][task] - Child"
+
+  Scenario: Ready keeps a closed ancestor in the middle of a chain
+    Given a ticket exists with ID "rdy-0001" and title "Top"
+    And a ticket exists with ID "rdy-0002" and title "Mid" with parent "rdy-0001"
+    And ticket "rdy-0002" has status "closed"
+    And a ticket exists with ID "rdy-0003" and title "Leaf" with parent "rdy-0002"
+    When I run "ticket ready"
+    Then the output line 1 should be "rdy-0001 [P2][open][task] - Top"
+    And the output line 2 should be "  rdy-0002 [P2][closed][task] - Mid"
+    And the output line 3 should be "    rdy-0003 [P2][open][task] - Leaf"
+
+  Scenario: Ready shows a parent that the filter excluded, without a mark
+    Given a ticket exists with ID "rdy-0001" and title "Epic"
+    And ticket "rdy-0001" has field "assignee" set to "bob"
+    And a ticket exists with ID "rdy-0002" and title "Child" with parent "rdy-0001"
+    And ticket "rdy-0002" has field "assignee" set to "alice"
+    When I run "ticket ready -a alice"
+    Then the output line 1 should be "rdy-0001 [P2][open][task] - Epic"
+    And the output line 2 should be "  rdy-0002 [P2][open][task] - Child"
+
+  Scenario: Ready shows a parent that the tag filter excluded
+    Given a ticket exists with ID "rdy-0001" and title "Epic"
+    And a ticket exists with ID "rdy-0002" and title "Child" with parent "rdy-0001"
+    And ticket "rdy-0002" has field "tags" set to "[ui]"
+    When I run "ticket ready -T ui"
+    Then the output line 1 should contain "rdy-0001"
+    And the output line 2 should be "  rdy-0002 [P2][open][task] - Child"
+
+  Scenario: Ready hides a child that fails the filter
+    Given a ticket exists with ID "rdy-0001" and title "Epic"
+    And ticket "rdy-0001" has field "assignee" set to "bob"
+    And a ticket exists with ID "rdy-0002" and title "Child" with parent "rdy-0001"
+    And ticket "rdy-0002" has field "assignee" set to "alice"
+    When I run "ticket ready -a bob"
+    Then the output line 1 should contain "rdy-0001"
+    And the output line count should be 1
+
+  Scenario: Ready prints the tickets of a parent cycle on the top level
+    Given a ticket exists with ID "rdy-0001" and title "A" with parent "rdy-0002"
+    And a ticket exists with ID "rdy-0002" and title "B" with parent "rdy-0001"
+    And a ticket exists with ID "rdy-0003" and title "C" with parent "rdy-0001"
+    When I run "ticket ready"
+    Then the output line 1 should be "rdy-0001 [P2][open][task] - A"
+    And the output line 2 should be "  rdy-0003 [P2][open][task] - C"
+    And the output line 3 should be "rdy-0002 [P2][open][task] - B"
+    And the output line count should be 3
+
+  Scenario: Ready prints a ticket that is its own parent once
+    Given a ticket exists with ID "rdy-0001" and title "Self" with parent "rdy-0001"
+    When I run "ticket ready"
+    Then the output line 1 should be "rdy-0001 [P2][open][task] - Self"
+    And the output line count should be 1
+
   Scenario: Blocked shows tickets with unclosed deps
     Given a ticket exists with ID "block-001" and title "Blocked ticket"
     And a ticket exists with ID "block-002" and title "Blocker ticket"

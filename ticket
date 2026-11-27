@@ -690,6 +690,7 @@ cmd_ready() {
     function store() {
         if (id != "") {
             statuses[id] = status
+            ticket_count++
             titles[id] = title
             deps_raw[id] = deps
             priorities[id] = (priority != "") ? priority : 2
@@ -726,9 +727,27 @@ cmd_ready() {
             }
         }
 
-        # A shown ticket prints under its parent when the parent prints too
+        # Ancestors of ready tickets print as context. A cycle on the way up ends the walk
+        for (id in is_ready) {
+            p = parents[id]
+            for (steps = 0; steps < ticket_count && p != "" && (p in statuses); steps++) {
+                shown[p] = 1
+                p = parents[p]
+            }
+        }
+
+        # A shown ticket prints under its parent when the parent prints too.
+        # A ticket on a parent cycle prints on the top level
         for (id in shown) {
-            up[id] = (parents[id] != "" && (parents[id] in shown)) ? parents[id] : ""
+            up[id] = ""
+            if (parents[id] == "" || !(parents[id] in shown)) continue
+            p = parents[id]
+            on_cycle = 0
+            for (steps = 0; steps < ticket_count && p != "" && (p in statuses); steps++) {
+                if (p == id) { on_cycle = 1; break }
+                p = parents[p]
+            }
+            if (!on_cycle) up[id] = parents[id]
         }
 
         # Print each top-level ticket with its subtree
@@ -751,10 +770,25 @@ cmd_ready() {
         }
         return n
     }
-    function print_node(id, depth,    pad, i, n, kids) {
+    # List the deps of id that are not closed, in deps order, as "a, b"
+    function open_blockers(id,    i, n, arr, out) {
+        out = ""
+        n = split(deps_raw[id], arr, ",")
+        for (i = 1; i <= n; i++) {
+            if (arr[i] != "" && (!(arr[i] in statuses) || statuses[arr[i]] != "closed"))
+                out = (out == "") ? arr[i] : out ", " arr[i]
+        }
+        return out
+    }
+    function print_node(id, depth,    pad, i, n, kids, blockers, suffix) {
         pad = ""
         for (i = 0; i < depth * 2; i++) pad = pad " "
-        printf "%s%-8s [P%s][%s][%s] - %s\n", pad, id, priorities[id], statuses[id], types[id], titles[id]
+        suffix = ""
+        if (statuses[id] == "open" || statuses[id] == "in_progress") {
+            blockers = open_blockers(id)
+            if (blockers != "") suffix = " <- [" blockers "]"
+        }
+        printf "%s%-8s [P%s][%s][%s] - %s%s\n", pad, id, priorities[id], statuses[id], types[id], titles[id], suffix
         n = sorted_children(id, kids)
         for (i = 1; i <= n; i++) print_node(kids[i], depth + 1)
     }
@@ -1307,7 +1341,8 @@ Commands:
   undep <id> <dep-id>      Remove dependency
   link <id> <id> [id...]   Link tickets together (symmetric)
   unlink <id> <target-id>  Remove link between tickets
-  ready [-a X] [-T X]      List open/in-progress tickets with deps resolved
+  ready [-a X] [-T X]      List open/in-progress tickets with deps resolved, as a tree:
+                           children under their parent; parents that are not ready give context
   blocked [-a X] [-T X]    List open/in-progress tickets with unresolved deps
   closed [--limit=N] [-a X] [-T X] List recently closed tickets (default 20, by mtime)
   show <id>                Display ticket

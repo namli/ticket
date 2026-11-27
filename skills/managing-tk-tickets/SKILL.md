@@ -32,6 +32,8 @@ Flags: `tk help`, `tk <plugin> --help`.
 | Title, priority, type, assignee, tags, parent | `tk set <id> <field> <value>` |
 | Check graph and notes | `tk lint --conventions` |
 
+`tk ready` prints a tree: an indented line is a child of the nearest line above it with a smaller indent. A line with `<- [...]` or `[closed]` is context for its children - never pick it as work.
+
 ## Creating
 
 ```bash

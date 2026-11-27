@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Changed
+- `ready` prints a tree: a ticket stands under its `parent` with a two-space indent, each level sorts by priority then ID, and a ticket without a parent sorts with the top-level parents. A parent that is not ready stays as a context line (`<- [blockers]` when blocked, `[closed]` when closed). The set of ready tickets does not change
 - Extracted `edit`, `ls`, `query`, and `migrate-beads` commands to plugins (ticket-extras)
 - `ready` output shows the ticket type after the status: `id [P2][open][task] - title` (tickets without a `type` field show `task`)
 
