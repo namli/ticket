@@ -666,7 +666,7 @@ cmd_ready() {
     BEGIN { FS=": "; in_front=0 }
     FNR==1 {
         if (prev_file) store()
-        id=""; status=""; title=""; deps=""; priority=""; assignee=""; tags=""; type=""; in_front=0
+        id=""; status=""; title=""; deps=""; priority=""; parent=""; assignee=""; tags=""; type=""; in_front=0
         prev_file=FILENAME
     }
     /^---$/ { in_front = !in_front; next }
@@ -674,6 +674,7 @@ cmd_ready() {
     in_front && /^status:/ { status = $2 }
     in_front && /^priority:/ { priority = $2 }
     in_front && /^type:/ { type = $2 }
+    in_front && /^parent:/ { parent = $2 }
     in_front && /^assignee:/ { assignee = $2 }
     in_front && /^tags:/ { tags = $2; gsub(/[\[\] ]/, "", tags) }
     in_front && /^deps:/ {
@@ -693,6 +694,7 @@ cmd_ready() {
             deps_raw[id] = deps
             priorities[id] = (priority != "") ? priority : 2
             types[id] = (type != "") ? type : "task"
+            parents[id] = parent
             assignees[id] = assignee
             all_tags[id] = tags
         }
@@ -719,25 +721,42 @@ cmd_ready() {
                 }
             }
             if (ready) {
-                output[++count] = sprintf("%s|%s|%s|%s|%s", priorities[id], id, status, types[id], titles[id])
+                is_ready[id] = 1
+                shown[id] = 1
             }
         }
 
-        # Sort by priority, then by id
-        for (i = 1; i <= count; i++) {
-            for (j = i + 1; j <= count; j++) {
-                split(output[i], a, "|")
-                split(output[j], b, "|")
-                if (a[1] > b[1] || (a[1] == b[1] && a[2] > b[2])) {
-                    tmp = output[i]; output[i] = output[j]; output[j] = tmp
+        # A shown ticket prints under its parent when the parent prints too
+        for (id in shown) {
+            up[id] = (parents[id] != "" && shown[parents[id]]) ? parents[id] : ""
+        }
+
+        # Print each top-level ticket with its subtree
+        n = sorted_children("", sorted)
+        for (i = 1; i <= n; i++) print_node(sorted[i], 0)
+    }
+    # Collect the shown tickets under parent_id into out[], sorted by priority then id
+    function sorted_children(parent_id, out,    id, n, i, j, tmp) {
+        n = 0
+        for (id in shown) {
+            if (up[id] == parent_id) out[++n] = id
+        }
+        for (i = 1; i <= n; i++) {
+            for (j = i + 1; j <= n; j++) {
+                if (priorities[out[i]] + 0 > priorities[out[j]] + 0 ||
+                    (priorities[out[i]] + 0 == priorities[out[j]] + 0 && out[i] > out[j])) {
+                    tmp = out[i]; out[i] = out[j]; out[j] = tmp
                 }
             }
         }
-
-        for (i = 1; i <= count; i++) {
-            split(output[i], f, "|")
-            printf "%-8s [P%s][%s][%s] - %s\n", f[2], f[1], f[3], f[4], f[5]
-        }
+        return n
+    }
+    function print_node(id, depth,    pad, i, n, kids) {
+        pad = ""
+        for (i = 0; i < depth * 2; i++) pad = pad " "
+        printf "%s%-8s [P%s][%s][%s] - %s\n", pad, id, priorities[id], statuses[id], types[id], titles[id]
+        n = sorted_children(id, kids)
+        for (i = 1; i <= n; i++) print_node(kids[i], depth + 1)
     }
     ' "$TICKETS_DIR"/*.md 2>/dev/null
 }

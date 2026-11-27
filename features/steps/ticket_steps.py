@@ -547,6 +547,17 @@ def step_output_line_contains(context, line_num, text):
     assert text in line, f"Line {line_num} does not contain '{text}'\nLine: {line}"
 
 
+@then(r'the output line (?P<line_num>\d+) should be "(?P<text>[^"]*)"')
+def step_output_line_is(context, line_num, text):
+    """Assert specific line of output equals text, leading spaces included."""
+    line_num = int(line_num)
+    lines = context.stdout.split('\n')
+    assert len(lines) >= line_num, \
+        f"Output has only {len(lines)} lines, expected at least {line_num}"
+    line = lines[line_num - 1]
+    assert line == text, f"Line {line_num} is not '{text}'\nLine: '{line}'"
+
+
 @then(r'the output line count should be (?P<count>\d+)')
 def step_output_line_count(context, count):
     """Assert output has specific number of lines."""
@@ -762,6 +773,23 @@ def step_ticket_raw_field(context, ticket_id, field, value):
         head, sep, rest = content[4:].partition('\n---\n')
         content = '---\n' + head + f'\n{field}: {value}' + sep + rest
     ticket_path.write_text(content)
+
+
+@given(r'ticket "(?P<ticket_id>[^"]+)" has field "(?P<field>[^"]+)" set to "(?P<value>[^"]*)"')
+def step_ticket_has_field(context, ticket_id, field, value):
+    """Replace a front matter field, or insert it before the closing ---."""
+    ticket_path = _ticket_file(context, ticket_id)
+    content = ticket_path.read_text()
+    head, sep, rest = content[4:].partition('\n---\n')
+    lines = head.split('\n')
+    new_line = f'{field}: {value}'
+    for i, line in enumerate(lines):
+        if line.startswith(f'{field}:'):
+            lines[i] = new_line
+            break
+    else:
+        lines.append(new_line)
+    ticket_path.write_text('---\n' + '\n'.join(lines) + sep + rest)
 
 
 @given(r'ticket "(?P<ticket_id>[^"]+)" has no field "(?P<field>[^"]+)"')

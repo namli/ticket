@@ -105,6 +105,89 @@ Feature: Ticket Listing
     And the output line 2 should contain "ready-002"
     And the output line 3 should contain "ready-003"
 
+  Scenario: Ready prints a child under its parent
+    Given a ticket exists with ID "rdy-0001" and title "Epic"
+    And ticket "rdy-0001" has field "type" set to "epic"
+    And a ticket exists with ID "rdy-0002" and title "Child" with parent "rdy-0001"
+    When I run "ticket ready"
+    Then the command should succeed
+    And the output line 1 should be "rdy-0001 [P2][open][epic] - Epic"
+    And the output line 2 should be "  rdy-0002 [P2][open][task] - Child"
+    And the output line count should be 2
+
+  Scenario: Ready sorts epics and tickets without a parent together
+    Given a ticket exists with ID "rdy-0001" and title "Single" with priority 2
+    And a ticket exists with ID "rdy-0002" and title "Epic zero" with priority 0
+    And ticket "rdy-0002" has field "type" set to "epic"
+    And a ticket exists with ID "rdy-0003" and title "Epic one" with priority 1
+    And ticket "rdy-0003" has field "type" set to "epic"
+    When I run "ticket ready"
+    Then the output line 1 should contain "rdy-0002"
+    And the output line 2 should contain "rdy-0003"
+    And the output line 3 should contain "rdy-0001"
+
+  Scenario: Ready keeps a high-priority child inside its low-priority parent
+    Given a ticket exists with ID "rdy-0001" and title "Late epic" with priority 4
+    And a ticket exists with ID "rdy-0002" and title "Urgent child" with parent "rdy-0001"
+    And ticket "rdy-0002" has field "priority" set to "0"
+    And a ticket exists with ID "rdy-0003" and title "Single" with priority 1
+    When I run "ticket ready"
+    Then the output line 1 should contain "rdy-0003"
+    And the output line 2 should be "rdy-0001 [P4][open][task] - Late epic"
+    And the output line 3 should be "  rdy-0002 [P0][open][task] - Urgent child"
+
+  Scenario: Ready sorts children by priority then ID
+    Given a ticket exists with ID "rdy-0001" and title "Epic"
+    And a ticket exists with ID "rdy-0002" and title "Low" with parent "rdy-0001"
+    And ticket "rdy-0002" has field "priority" set to "3"
+    And a ticket exists with ID "rdy-0003" and title "High A" with parent "rdy-0001"
+    And ticket "rdy-0003" has field "priority" set to "1"
+    And a ticket exists with ID "rdy-0004" and title "High B" with parent "rdy-0001"
+    And ticket "rdy-0004" has field "priority" set to "1"
+    When I run "ticket ready"
+    Then the output line 1 should contain "rdy-0001"
+    And the output line 2 should contain "rdy-0003"
+    And the output line 3 should contain "rdy-0004"
+    And the output line 4 should contain "rdy-0002"
+
+  Scenario: Ready indents two spaces per level
+    Given a ticket exists with ID "rdy-0001" and title "Top"
+    And a ticket exists with ID "rdy-0002" and title "Mid" with parent "rdy-0001"
+    And a ticket exists with ID "rdy-0003" and title "Leaf" with parent "rdy-0002"
+    When I run "ticket ready"
+    Then the output line 2 should be "  rdy-0002 [P2][open][task] - Mid"
+    And the output line 3 should be "    rdy-0003 [P2][open][task] - Leaf"
+
+  Scenario: Ready leaves a blocked child out of the tree
+    Given a ticket exists with ID "rdy-0001" and title "Epic"
+    And a ticket exists with ID "rdy-0002" and title "Blocked child" with parent "rdy-0001"
+    And a ticket exists with ID "rdy-0003" and title "Blocker"
+    And ticket "rdy-0002" depends on "rdy-0003"
+    When I run "ticket ready"
+    Then the output should not contain "rdy-0002"
+    And the output line count should be 2
+
+  Scenario: Ready keeps a pipe in the title
+    Given a ticket exists with ID "rdy-0001" and title "Fix a | b"
+    When I run "ticket ready"
+    Then the output line 1 should be "rdy-0001 [P2][open][task] - Fix a | b"
+
+  Scenario: Ready uses defaults for a child without priority and type
+    Given a ticket exists with ID "rdy-0001" and title "Epic"
+    And a ticket exists with ID "rdy-0002" and title "Child" with parent "rdy-0001"
+    And ticket "rdy-0002" has no field "priority"
+    And ticket "rdy-0002" has no field "type"
+    When I run "ticket ready"
+    Then the output line 2 should be "  rdy-0002 [P2][open][task] - Child"
+
+  Scenario: Ready treats an empty parent as no parent
+    Given a ticket exists with ID "rdy-0001" and title "First"
+    And a ticket exists with ID "rdy-0002" and title "Second"
+    And ticket "rdy-0002" has field "parent" set to ""
+    When I run "ticket ready"
+    Then the output line 2 should be "rdy-0002 [P2][open][task] - Second"
+    And the output line count should be 2
+
   Scenario: Blocked shows tickets with unclosed deps
     Given a ticket exists with ID "block-001" and title "Blocked ticket"
     And a ticket exists with ID "block-002" and title "Blocker ticket"
