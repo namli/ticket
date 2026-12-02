@@ -17,6 +17,7 @@
 - CI scripts for publishing to Homebrew tap and AUR
 
 ### Plugins
+- ticket-jira 1.0.0: New plugin, `tk jira sync [--apply]` makes a Jira Cloud project match `.tickets/` (tk -> Jira only): a project opts in with `.tickets/jira.conf`, credentials live in `~/.config/tk-jira/credentials`, an issue is matched by its ticket-id label, and the plan is printed without `--apply`; needs `curl` and `jq`
 - ticket-edit 1.0.0: Open ticket in $EDITOR (extracted from core)
 - ticket-ls 1.0.0: List tickets with optional filters (extracted from core); `ticket-list` symlink for alias
 - ticket-query 1.0.0: Output tickets as JSON, optionally filtered with jq (extracted from core)

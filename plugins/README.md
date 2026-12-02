@@ -427,3 +427,41 @@ The form changes the title, the description, `Design` and `Acceptance Criteria`.
 - Open tabs each hold one event stream; browsers allow about six per host over HTTP/1.
 
 Requires Python 3.11 or newer (standard library only) and `tk` with `ticket-set`. The Homebrew and AUR package scripts would ship the file without these dependencies; install it with the repository on your PATH.
+
+## ticket-jira
+
+`tk jira sync [--apply]` makes a Jira Cloud project match `.tickets/`. The direction is tk -> Jira only. Without `--apply` the command prints the plan and writes nothing. Needs `curl` and `jq`.
+
+A project opts in with `.tickets/jira.conf`; a project without the file is never synced:
+
+```
+site=https://example.atlassian.net
+project=KEY
+```
+
+Credentials stay outside the repository, in `~/.config/tk-jira/credentials` (override the path with `TK_JIRA_CREDENTIALS`), one line per site:
+
+```
+https://example.atlassian.net you@example.com <API token>
+```
+
+| Ticket | Jira |
+|---|---|
+| id | label on the issue; this label is the only link between a ticket and its issue |
+| type | `epic` = Epic, `feature` = Story, `bug` = Bug, `task` = Task, `chore` = Task + label `chore` |
+| status | `open` / `in_progress` / `closed` -> a status of category To Do / In Progress / Done; the status named `To Do` / `In Progress` / `Done` wins when the category has several. A new issue always gets its status set once; after that a status in the right category stays, so a move between two statuses of one category in Jira survives |
+| priority | 0-4 -> Highest, High, Medium, Low, Lowest |
+| parent | Jira parent when the parent is an epic and the child is not; otherwise a `Relates` link |
+| deps, links | `Blocks` and `Relates` issue links; links that left the tickets are removed |
+| tags | labels |
+| body, notes | description (headings, fenced code, flat bullet lists, inline code and bold; the rest stays plain text) |
+
+Rules:
+
+- The sync keeps no local state and changes no ticket file. It reads the project in one search and sends only the differences, so a second run reports `nothing to do`.
+- Summary, description, type, priority, labels, parent, status and the two link types are overwritten on every run. Comments and other fields stay untouched.
+- The description is sent again only when the ticket body changed. The issue property `tk` holds a checksum of the body for this comparison.
+- An issue that lost its ticket label is unknown to the sync: the next run creates a duplicate. The same label on two issues stops the run.
+- The command stops at the first failed request. Run it again to continue.
+- Run it from the branch whose tickets Jira must show, normally the main branch after a merge.
+

@@ -1,0 +1,340 @@
+#!/usr/bin/env bash
+# tk-plugin: One-way sync of tickets to a Jira project (prints the plan; --apply executes it)
+# tk-plugin-version: 1.0.0
+set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+Usage: tk jira sync [--apply]
+
+Makes the Jira project match .tickets/ (tk -> Jira only). Without --apply it
+prints the plan and changes nothing.
+
+A project opts in with .tickets/jira.conf:
+  site=https://example.atlassian.net
+  project=KEY
+
+Credentials: ~/.config/tk-jira/credentials (or $TK_JIRA_CREDENTIALS), one line per site:
+  <site> <account email> <API token>
+
+Mapping:
+  ticket id    label on the issue; this label is the only link between the two
+  type         epic=Epic, feature=Story, bug=Bug, task=Task, chore=Task + label 'chore'
+  status       open / in_progress / closed -> a status of category To Do / In Progress / Done;
+               the status named To Do / In Progress / Done wins when the category has several.
+               An existing issue keeps its status while the category is right
+  priority     0-4 -> Highest, High, Medium, Low, Lowest
+  parent       Jira parent when the parent is an epic and the child is not; otherwise a 'Relates' link
+  deps, links  'Blocks' and 'Relates' issue links
+  tags         labels
+  body, notes  description
+
+Summary, description, type, priority, labels, parent, status and the two link
+types are overwritten on every run. Comments and other fields stay untouched.
+EOF
+}
+
+die() {
+    echo "Error: $1" >&2
+    exit 1
+}
+
+if [[ -z "${TICKETS_DIR:-}" ]]; then
+    echo "Error: TICKETS_DIR is not set; run this plugin through tk" >&2
+    exit 2
+fi
+
+apply=0
+cmd=""
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -h|--help) usage; exit 0 ;;
+        --apply) apply=1; shift ;;
+        sync) cmd=sync; shift ;;
+        *) echo "Error: unknown argument '$1'" >&2; usage >&2; exit 2 ;;
+    esac
+done
+[[ "$cmd" == sync ]] || { usage >&2; exit 2; }
+
+for tool in curl jq; do
+    command -v "$tool" >/dev/null || die "$tool is required"
+done
+
+conf="$TICKETS_DIR/jira.conf"
+[[ -f "$conf" ]] || die "this project is not connected to Jira: $conf is missing (see 'tk jira --help')"
+site=$(sed -n 's/^site=//p' "$conf" | head -1)
+site=${site%/}
+project=$(sed -n 's/^project=//p' "$conf" | head -1)
+[[ -n "$site" && "$project" =~ ^[A-Za-z0-9_]+$ ]] || die "$conf needs site=<url> and project=<KEY>"
+
+cred="${TK_JIRA_CREDENTIALS:-$HOME/.config/tk-jira/credentials}"
+[[ -f "$cred" ]] || die "credentials file $cred is missing (one line: <site> <email> <API token>)"
+email="" token=""
+read -r _ email token < <(awk -v s="$site" '$1 == s' "$cred") || true
+[[ -n "$token" ]] || die "no '<site> <email> <API token>' line for $site in $cred"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# api METHOD PATH [json-body] -> response body on stdout; any non-2xx answer stops the run
+api() {
+    local method="$1" path="$2" out code try
+    local data=()
+    [[ $# -ge 3 ]] && data=(--data-binary "$3")
+    for try in 1 2 3 4 5; do
+        out=$(curl -sS -K <(printf 'user = "%s:%s"\n' "$email" "$token") -X "$method" \
+            -H 'Accept: application/json' -H 'Content-Type: application/json' \
+            "${data[@]}" -w '\n%{http_code}' "$site$path") || die "curl failed: $method $path"
+        code=${out##*$'\n'}
+        out=${out%$'\n'*}
+        if [[ "$code" == 429 ]]; then
+            sleep $((try * 5))
+            continue
+        fi
+        [[ "$code" == 2* ]] || die "Jira $method $path -> HTTP $code: $out"
+        printf '%s' "$out"
+        return 0
+    done
+    die "Jira rate limit (HTTP 429) did not clear: $method $path"
+}
+
+# The names the mapping needs must exist in this Jira before anything is written
+preflight() {
+    local have missing
+    have=$(api GET "/rest/api/3/project/$project" | jq -r '.issueTypes[].name')
+    missing=$(LC_ALL=C comm -13 <(LC_ALL=C sort <<<"$have") <(printf 'Bug\nEpic\nStory\nTask\n'))
+    [[ -z "$missing" ]] || die "project $project lacks issue types: $(paste -sd, <<<"$missing") (it has: $(paste -sd, <<<"$have"))"
+    have=$(api GET /rest/api/3/issueLinkType | jq -r '.issueLinkTypes[].name')
+    missing=$(LC_ALL=C comm -13 <(LC_ALL=C sort <<<"$have") <(printf 'Blocks\nRelates\n'))
+    [[ -z "$missing" ]] || die "Jira lacks issue link types: $(paste -sd, <<<"$missing") (it has: $(paste -sd, <<<"$have"))"
+    have=$(api GET /rest/api/3/priority | jq -r '.[].name')
+    missing=$(LC_ALL=C comm -13 <(LC_ALL=C sort <<<"$have") <(printf 'High\nHighest\nLow\nLowest\nMedium\n'))
+    [[ -z "$missing" ]] || die "Jira lacks priorities: $(paste -sd, <<<"$missing") (it has: $(paste -sd, <<<"$have"))"
+}
+
+fetch_remote() {
+    local next="" n=0 page
+    while :; do
+        page="$tmp/page-$((n++)).json"
+        api GET "/rest/api/3/search/jql?jql=project%3D%22$project%22&maxResults=100&fields=summary,issuetype,priority,labels,status,parent,issuelinks&properties=tk$next" > "$page"
+        [[ -n $(jq -r '.nextPageToken // ""' "$page") ]] || break
+        next="&nextPageToken=$(jq -r '.nextPageToken | @uri' "$page")"
+    done
+    jq -s '[.[].issues[]?]' "$tmp"/page-*.json > "$tmp/remote.json"
+}
+
+# Input: $files {path: [lines]}, $remote [issues], $created [{id, key}] from this run.
+# Output: one JSON op per line, each with a human-readable .text.
+plan_jq=$(cat <<'JQ'
+# ponytail: 32-bit checksum, enough to notice an edited body; use a real hash if collisions ever matter
+def checksum: reduce explode[] as $c (5381; (. * 33 + $c) % 4294967296) | tostring;
+
+def lst: (. // "") | ltrimstr("[") | rtrimstr("]") | split(",") | map(gsub("^ +| +$"; "")) | map(select(. != ""));
+
+def inline:
+  [splits("`")] as $p
+  | [range(0; $p | length) as $i
+     | if $i % 2 == 1 then {type: "text", text: $p[$i], marks: [{type: "code"}]}
+       else ([$p[$i] | splits("\\*\\*")] as $b
+             | range(0; $b | length) as $j
+             | {type: "text", text: $b[$j]} + (if $j % 2 == 1 then {marks: [{type: "strong"}]} else {} end))
+       end]
+  | map(select(.text != ""));
+
+def codeblock:
+  {type: "codeBlock"}
+  + (if .lang != "" then {attrs: {language: .lang}} else {} end)
+  + ((.lines | join("\n")) as $t | if ($t | test("\\S")) then {content: [{type: "text", text: $t}]} else {} end);
+
+def flush:
+  (if (.para | length) > 0 then
+     .out += [{type: "paragraph", content: (reduce (.para[] | inline) as $l ([]; if length > 0 then . + [{type: "hardBreak"}] + $l else $l end))}]
+     | .para = []
+   else . end)
+  | (if (.list | length) > 0 then
+       .out += [{type: "bulletList", content: (.list | map({type: "listItem", content: [{type: "paragraph", content: inline}]}))}]
+       | .list = []
+     else . end);
+
+# Markdown lines -> Atlassian Document Format: headings, fenced code, flat bullet
+# lists, paragraphs, inline code and bold. Everything else stays plain text.
+def adf:
+  reduce .[] as $l ({out: [], para: [], list: [], code: null};
+    if .code != null then
+      if ($l | test("^\\s*```")) then .out += [.code | codeblock] | .code = null
+      else .code.lines += [$l] end
+    elif ($l | test("^\\s*```")) then flush | .code = {lang: ($l | sub("^\\s*```\\s*"; "") | sub("\\s+$"; "")), lines: []}
+    elif ($l | test("^#{1,6}\\s+\\S")) then
+      flush | .out += [{type: "heading", attrs: {level: ($l | capture("^(?<h>#+)").h | length)}, content: ($l | sub("^#+\\s+"; "") | inline)}]
+    elif ($l | test("^\\s*[-*]\\s+\\S")) then (if (.para | length) > 0 then flush else . end) | .list += [$l | sub("^\\s*[-*]\\s+"; "")]
+    elif ($l | test("^\\s*$")) then flush
+    else (if (.list | length) > 0 then flush else . end) | .para += [$l]
+    end)
+  | flush
+  | (if .code != null then .out += [.code | codeblock] else . end)
+  | {type: "doc", version: 1, content: .out};
+
+def ticket:
+  . as $l
+  | select($l[0] == "---")
+  | ((($l[1:] | index("---")) // ($l | length)) + 1) as $end
+  | ($l[1:$end] | map(capture("^(?<k>[A-Za-z-]+): *(?<v>.*?) *$") | {(.k): .v}) | add // {}) as $f
+  | select(($f.id // "") != "")
+  | $l[$end + 1:] as $rest
+  | ($rest | map(test("^# ")) | index(true)) as $t
+  | ($rest[($t // -1) + 1:]) as $body
+  | {id: $f.id,
+     status: ($f.status // "open"),
+     type: ($f.type // "task"),
+     priority: ($f.priority // "2"),
+     parent: (if ($f.parent // "") == "" then null else $f.parent end),
+     deps: ($f.deps | lst), links: ($f.links | lst), tags: ($f.tags | lst),
+     title: ((if $t == null then $f.id else ($rest[$t] | sub("^# +"; "")) end) | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "") | .[0:255]),
+     body: $body,
+     hash: ("v1\n" + ($body | join("\n")) | checksum)};
+
+def jtype: {epic: "Epic", bug: "Bug", feature: "Story", task: "Task", chore: "Task"}[.] // "Task";
+def jprio: (["Highest", "High", "Medium", "Low", "Lowest"][tonumber]? // null) // "Medium";
+def jcat: {open: "new", in_progress: "indeterminate", closed: "done"}[.] // "new";
+def pair($a; $b): [$a, $b] | sort | join(" ");
+
+([$files[0] | to_entries[] | .value | ticket] | map({(.id): .}) | add // {}) as $T
+| $remote[0] as $R
+| (reduce $R[] as $i ({}; reduce ($i.fields.labels[] | select(. as $x | $T[$x] != null)) as $id (.; .[$id] += [$i]))) as $byId
+| ($byId | map_values(.[0].key)) as $remoteKey
+| ($remoteKey + ($created | map({(.id): .key}) | add // {})) as $key
+| ($key | to_entries | map({(.value): .key}) | add // {}) as $idOf
+| def epicParent: . as $t | if $t.parent != null and $T[$t.parent].type == "epic" and $t.type != "epic" then $t.parent else null end;
+  def want: {summary: .title, type: (.type | jtype), prio: (.priority | jprio),
+             labels: ((.tags + [.id] + (if .type == "chore" then ["chore"] else [] end)) | map(gsub("\\s+"; "-")) | unique),
+             hash: .hash, parent: epicParent, cat: (.status | jcat)};
+  def have($w): . as $t | $byId[$t.id][0] as $i
+    | if $i == null then $w + {parent: null, cat: "initial"}  # a new issue always gets its status set once
+      else {summary: $i.fields.summary, type: $i.fields.issuetype.name, prio: $i.fields.priority.name,
+            labels: ($i.fields.labels | unique), hash: $i.properties.tk.hash,
+            parent: (if $i.fields.parent == null then null else ($idOf[$i.fields.parent.key] // "?") end),
+            cat: $i.fields.status.statusCategory.key}
+      end;
+
+  # 1. two issues carry the same ticket label: refuse to guess
+  ($byId | to_entries[] | select(.value | length > 1)
+   | {op: "error", text: "duplicate: label \(.key) is on \(.value | map(.key) | join(", ")); keep it on one issue"}),
+
+  # 2. tickets without an issue
+  ($T[] | select($key[.id] == null) | want as $w
+   | {op: "create", id, text: "create \(.id) [\($w.type)] \(.title)",
+      body: {fields: {project: {key: $project}, summary: $w.summary, issuetype: {name: $w.type}, priority: {name: $w.prio},
+                      labels: $w.labels, description: (.body | adf)},
+             properties: [{key: "tk", value: {hash: .hash}}]}}),
+
+  # 3. fields, parent and status of every ticket
+  ($T[] | . as $t | want as $w | have($w) as $h | $key[.id] as $k
+   | ({}
+      + (if $h.summary != $w.summary then {summary: $w.summary} else {} end)
+      + (if $h.type != $w.type then {issuetype: {name: $w.type}} else {} end)
+      + (if $h.prio != $w.prio then {priority: {name: $w.prio}} else {} end)
+      + (if $h.labels != $w.labels then {labels: $w.labels} else {} end)
+      + (if $h.hash != $w.hash then {description: ($t.body | adf)} else {} end)
+      + (if $h.parent != $w.parent and ($w.parent != null or $h.parent != "?")
+         then {parent: (if $w.parent == null then null else {key: $key[$w.parent]} end)} else {} end)) as $fields
+   | (if ($fields | length) > 0 then
+        {op: "update", id, key: $k, text: "update \($k // "new") (\(.id)): \($fields | keys | join(", "))",
+         body: ({fields: $fields} + (if $fields.description != null then {properties: [{key: "tk", value: {hash: $t.hash}}]} else {} end))}
+      else empty end),
+     (if $h.cat != $w.cat then
+        {op: "transition", id, key: $k, to: $w.cat, text: "status \($k // "new") (\(.id)): \($h.cat) -> \($w.cat)"}
+      else empty end)),
+
+  # 4. links: 'a>b' = a blocks b, 'a b' = a relates to b
+  (([$T[] | . as $t | .deps[] | select($T[.] != null and . != $t.id) | "\(.)>\($t.id)"] | unique) as $wantBlocks
+  | ([$T[] | . as $t
+      | (.links[], (if .parent != null and epicParent == null then .parent else empty end))
+      | select($T[.] != null and . != $t.id) | pair(.; $t.id)] | unique) as $wantRelates
+  | ([$R[] | . as $i | $idOf[$i.key] as $x | select($x != null) | $i.fields.issuelinks[]?
+      | if .type.name == "Blocks" and .outwardIssue != null and $idOf[.outwardIssue.key] != null
+        then {k: "\($x)>\($idOf[.outwardIssue.key])", id, type: "Blocks"}
+        elif .type.name == "Relates" and $idOf[(.outwardIssue // .inwardIssue).key] != null
+        then {k: pair($x; $idOf[(.outwardIssue // .inwardIssue).key]), id, type: "Relates"}
+        else empty end] | unique_by(.id)) as $haveLinks
+  | ($wantBlocks - ($haveLinks | map(select(.type == "Blocks").k)) | .[] | split(">") as [$a, $b]
+     | {op: "link", text: "link \($a) blocks \($b)",
+        body: {type: {name: "Blocks"}, inwardIssue: {key: $key[$a]}, outwardIssue: {key: $key[$b]}}}),
+    ($wantRelates - ($haveLinks | map(select(.type == "Relates").k)) | .[] | split(" ") as [$a, $b]
+     | {op: "link", text: "link \($a) relates to \($b)",
+        body: {type: {name: "Relates"}, inwardIssue: {key: $key[$a]}, outwardIssue: {key: $key[$b]}}}),
+    ($haveLinks[] | select((.type == "Blocks" and (.k | IN($wantBlocks[]) | not)) or (.type == "Relates" and (.k | IN($wantRelates[]) | not)))
+     | {op: "unlink", linkId: .id, text: "unlink \(.k | if test(">") then sub(">"; " blocks ") else sub(" "; " relates to ") end)"}))
+JQ
+)
+
+plan() {
+    jq -cn --slurpfile files "$tmp/files.json" --slurpfile remote "$tmp/remote.json" \
+        --slurpfile created "$tmp/created.jsonl" --arg project "$project" "$plan_jq" > "$tmp/plan.jsonl"
+    if grep -q '"op":"error"' "$tmp/plan.jsonl"; then
+        jq -r 'select(.op == "error") | "Error: " + .text' "$tmp/plan.jsonl" >&2
+        exit 1
+    fi
+}
+
+# run_ops <op name>...: execute the planned ops of these kinds, in plan order
+run_ops() {
+    local op kind key to tid
+    while IFS= read -r op; do
+        kind=$(jq -r .op <<<"$op")
+        [[ " $* " == *" $kind "* ]] || continue
+        jq -r .text <<<"$op"
+        case "$kind" in
+            create)
+                key=$(api POST /rest/api/3/issue "$(jq -c .body <<<"$op")" | jq -r .key)
+                jq -c --arg key "$key" '{id, key: $key}' <<<"$op" >> "$tmp/created.jsonl" ;;
+            update)
+                api PUT "/rest/api/3/issue/$(jq -r .key <<<"$op")" "$(jq -c .body <<<"$op")" >/dev/null ;;
+            transition)
+                key=$(jq -r .key <<<"$op")
+                to=$(jq -r .to <<<"$op")
+                tid=$(api GET "/rest/api/3/issue/$key/transitions" \
+                    | jq -r --arg to "$to" '{new: "To Do", indeterminate: "In Progress", done: "Done"}[$to] as $name
+                        | [.transitions[] | select(.to.statusCategory.key == $to)] | sort_by(.to.name != $name) | .[0].id // ""')
+                if [[ -z "$tid" ]]; then
+                    [[ "$to" == new ]] && continue  # the workflow's first status is its only To Do status
+                    echo "Warning: $key has no transition to a '$to' status from its current status" >&2
+                    continue
+                fi
+                api POST "/rest/api/3/issue/$key/transitions" "{\"transition\":{\"id\":\"$tid\"}}" >/dev/null ;;
+            link)
+                api POST /rest/api/3/issueLink "$(jq -c .body <<<"$op")" >/dev/null ;;
+            unlink)
+                api DELETE "/rest/api/3/issueLink/$(jq -r .linkId <<<"$op")" >/dev/null ;;
+        esac
+    done < "$tmp/plan.jsonl"
+}
+
+shopt -s nullglob
+ticket_files=("$TICKETS_DIR"/*.md)
+[[ ${#ticket_files[@]} -gt 0 ]] || die "no tickets in $TICKETS_DIR"
+jq -nR 'reduce inputs as $l ({}; .[input_filename] += [$l])' "${ticket_files[@]}" > "$tmp/files.json"
+: > "$tmp/created.jsonl"
+
+preflight
+fetch_remote
+plan
+
+summary=$(jq -rs 'group_by(.op) | map("\(length) \(.[0].op)") | join(", ")' "$tmp/plan.jsonl")
+if [[ -z "$summary" ]]; then
+    echo "Jira project $project matches the tickets: nothing to do"
+    exit 0
+fi
+
+if [[ $apply -eq 0 ]]; then
+    jq -r .text "$tmp/plan.jsonl"
+    echo "Plan: $summary. Nothing was changed; run 'tk jira sync --apply' to execute."
+    exit 0
+fi
+
+# Creates first; the second plan then knows every issue key, so parents, statuses
+# and links of the new issues resolve. It reuses the first search on purpose:
+# Jira's search index lags behind writes and would hide the issues just created.
+run_ops create
+plan
+run_ops update transition link unlink
+echo "Done: $summary."
